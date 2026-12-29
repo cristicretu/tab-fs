@@ -332,6 +332,7 @@ pub struct TabEntry {
     pub cursor_enabled: AtomicBool,
     pub cursor_pos: RwLock<Option<(f64, f64)>>,
     pub overlay_script_id: RwLock<Option<String>>,
+    pub user_init_script_id: RwLock<Option<String>>,
 
     // Per-file coherent getattr->read snapshot caches (keyed by filename)
     pub snapshots: DashMap<String, CachedBytes>,
@@ -425,6 +426,7 @@ impl TabEntry {
             cursor_enabled: AtomicBool::new(false),
             cursor_pos: RwLock::new(None),
             overlay_script_id: RwLock::new(None),
+            user_init_script_id: RwLock::new(None),
             snapshots: DashMap::new(),
             last_a11y: RwLock::new(None),
             last_a11y_gen: AtomicU64::new(0),
@@ -894,9 +896,21 @@ impl TabRegistry {
     }
 
     pub fn find_tab_by_slug(&self, browser_id: &str, slug: &str) -> Option<Arc<TabEntry>> {
-        self.tabs_for_browser(browser_id)
-            .into_iter()
+        let tabs = self.tabs_for_browser(browser_id);
+        if let Some(exact) = tabs
+            .iter()
             .find(|tab| *tab.slug.read() == slug || tab.global_id == slug)
+        {
+            return Some(exact.clone());
+        }
+        // Fallback for macOS NFS cached symlink targets whose host slug changed right after `goto`:
+        // e.g. `1-about-blank` still resolves to tab_index 1 (`1-localhost-3000`).
+        if let Some((idx_str, _)) = slug.split_once('-')
+            && let Ok(idx) = idx_str.parse::<u64>()
+        {
+            return tabs.into_iter().find(|tab| tab.tab_index == idx);
+        }
+        None
     }
 
     pub fn active_tab(&self) -> Option<Arc<TabEntry>> {

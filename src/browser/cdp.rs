@@ -146,6 +146,8 @@ pub struct CdpDriver {
     session_targets: Arc<DashMap<String, String>>,
     /// session_id -> parent target_id (for OOPIF child iframes)
     oopif_sessions: Arc<DashMap<String, String>>,
+    /// target_id -> isolated browserContextId (disposed on close_tab)
+    target_contexts: Arc<DashMap<String, String>>,
     alive: Arc<AtomicBool>,
 }
 
@@ -193,6 +195,7 @@ impl CdpDriver {
             target_sessions: target_sessions.clone(),
             session_targets: session_targets.clone(),
             oopif_sessions: oopif_sessions.clone(),
+            target_contexts: Arc::new(DashMap::new()),
             alive: alive.clone(),
         });
 
@@ -224,7 +227,14 @@ impl CdpDriver {
                             driver_r.handle_incoming(val);
                         }
                     }
-                    Ok(Message::Close(_)) | Err(_) => break,
+                    Ok(Message::Close(f)) => {
+                        tracing::warn!("CDP WebSocket closed for {}: {:?}", driver_r.browser_id, f);
+                        break;
+                    }
+                    Err(e) => {
+                        tracing::warn!("CDP WebSocket error for {}: {e}", driver_r.browser_id);
+                        break;
+                    }
                     _ => {}
                 }
             }
@@ -1939,9 +1949,12 @@ impl BrowserDriver for CdpDriver {
                 }
                 Ok(Some(format!("shortcut {}", keys.join("+"))))
             }
-            CtlCommand::Goto { url } => {
+            CtlCommand::Goto { url, fast } => {
                 self.send_cmd(Some(&sid), "Page.navigate", json!({ "url": url }))
                     .await?;
+                if *fast {
+                    return Ok(Some(format!("navigating to {url}")));
+                }
                 // Wait briefly for navigation commit / DOM ready
                 let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
                 tokio::time::sleep(Duration::from_millis(60)).await;
@@ -2093,6 +2106,46 @@ impl BrowserDriver for CdpDriver {
                 self.set_viewport(tab, None).await?;
                 Ok(Some("viewport reset to native window size".to_string()))
             }
+            CtlCommand::Headers { headers } => {
+                self.send_cmd(
+                    Some(&sid),
+                    "Network.setExtraHTTPHeaders",
+                    json!({ "headers": headers }),
+                )
+                .await?;
+                Ok(Some(format!("set {} extra headers", headers.len())))
+            }
+            CtlCommand::InitScript { source } => {
+                let old_id = tab.user_init_script_id.write().take();
+                if let Some(old_id) = old_id {
+                    let _ = self
+                        .send_cmd(
+                            Some(&sid),
+                            "Page.removeScriptToEvaluateOnNewDocument",
+                            json!({ "identifier": old_id }),
+                        )
+                        .await;
+                }
+                if source.trim().eq_ignore_ascii_case("clear") {
+                    return Ok(Some("cleared init script".to_string()));
+                }
+                let res = self
+                    .send_cmd(
+                        Some(&sid),
+                        "Page.addScriptToEvaluateOnNewDocument",
+                        json!({ "source": source }),
+                    )
+                    .await?;
+                if let Some(id) = res.get("identifier").and_then(|v| v.as_str()) {
+                    *tab.user_init_script_id.write() = Some(id.to_string());
+                }
+                Ok(Some("registered init script".to_string()))
+            }
+            CtlCommand::ClearCookies => {
+                self.send_cmd(Some(&sid), "Network.clearBrowserCookies", json!({}))
+                    .await?;
+                Ok(Some("cleared cookies".to_string()))
+            }
             CtlCommand::Close
             | CtlCommand::WaitMs { .. }
             | CtlCommand::WaitText { .. }
@@ -2107,14 +2160,67 @@ impl BrowserDriver for CdpDriver {
     }
 
     async fn create_tab(&self, url: &str) -> Result<Arc<TabEntry>> {
-        let res = self
-            .send_cmd(None, "Target.createTarget", json!({ "url": url }))
+        self.create_tab_inner(url, false).await
+    }
+
+    async fn create_tab_isolated(&self, url: &str) -> Result<Arc<TabEntry>> {
+        self.create_tab_inner(url, true).await
+    }
+
+    async fn close_tab(&self, tab: &TabEntry) -> Result<()> {
+        let _ = self
+            .send_cmd(
+                None,
+                "Target.closeTarget",
+                json!({ "targetId": tab.target_id }),
+            )
             .await?;
+        if let Some((_, ctx_id)) = self.target_contexts.remove(&tab.target_id) {
+            let _ = self
+                .send_cmd(
+                    None,
+                    "Target.disposeBrowserContext",
+                    json!({ "browserContextId": ctx_id }),
+                )
+                .await;
+        }
+        if let Some((_, sid)) = self.target_sessions.remove(&tab.target_id) {
+            self.session_targets.remove(&sid);
+        }
+        self.registry.remove_tab(&tab.global_id);
+        Ok(())
+    }
+}
+
+impl CdpDriver {
+    async fn create_tab_inner(&self, url: &str, isolated: bool) -> Result<Arc<TabEntry>> {
+        let ctx_id = if isolated {
+            let ctx = self
+                .send_cmd(
+                    None,
+                    "Target.createBrowserContext",
+                    json!({ "disposeOnDetach": true }),
+                )
+                .await?;
+            ctx.get("browserContextId")
+                .and_then(|v| v.as_str())
+                .map(String::from)
+        } else {
+            None
+        };
+        let mut params = json!({ "url": url });
+        if let Some(ref cid) = ctx_id {
+            params["browserContextId"] = json!(cid);
+        }
+        let res = self.send_cmd(None, "Target.createTarget", params).await?;
         let tid = res
             .get("targetId")
             .and_then(|v| v.as_str())
             .ok_or_else(|| anyhow!("Target.createTarget did not return targetId"))?
             .to_string();
+        if let Some(cid) = ctx_id {
+            self.target_contexts.insert(tid.clone(), cid);
+        }
 
         let tab = self.registry.upsert_tab(
             &self.browser_id,
@@ -2151,23 +2257,8 @@ impl BrowserDriver for CdpDriver {
                 );
             }
         }
-        debug!("created CDP tab {} -> {url}", tab.global_id);
+        debug!("created CDP tab {} (isolated={isolated}) -> {url}", tab.global_id);
         Ok(tab)
-    }
-
-    async fn close_tab(&self, tab: &TabEntry) -> Result<()> {
-        let _ = self
-            .send_cmd(
-                None,
-                "Target.closeTarget",
-                json!({ "targetId": tab.target_id }),
-            )
-            .await?;
-        if let Some((_, sid)) = self.target_sessions.remove(&tab.target_id) {
-            self.session_targets.remove(&sid);
-        }
-        self.registry.remove_tab(&tab.global_id);
-        Ok(())
     }
 }
 

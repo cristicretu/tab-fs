@@ -330,7 +330,7 @@ end run
     async fn execute_command(&self, tab: &TabEntry, cmd: &CtlCommand) -> Result<Option<String>> {
         let (win_id, tab_idx) = Self::parse_target(&tab.target_id)?;
         match cmd {
-            CtlCommand::Goto { url } => {
+            CtlCommand::Goto { url, .. } => {
                 let script = r#"
 on run argv
   set wid to (item 1 of argv) as integer
@@ -698,7 +698,7 @@ impl BrowserDriver for SafariWebDriver {
     async fn execute_command(&self, tab: &TabEntry, cmd: &CtlCommand) -> Result<Option<String>> {
         self.switch_window(&tab.target_id).await?;
         match cmd {
-            CtlCommand::Goto { url } => {
+            CtlCommand::Goto { url, .. } => {
                 self.client
                     .post(format!("{}/session/{}/url", self.base_url, self.session_id))
                     .json(&json!({ "url": url }))
@@ -770,7 +770,7 @@ impl BrowserDriver for SafariWebDriver {
             String::new(),
         );
         if url != "about:blank" {
-            let _ = self.execute_command(&tab, &CtlCommand::Goto { url: url.to_string() }).await;
+            let _ = self.execute_command(&tab, &CtlCommand::Goto { url: url.to_string(), fast: false }).await;
         }
         Ok(tab)
     }

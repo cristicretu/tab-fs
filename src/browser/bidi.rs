@@ -706,7 +706,7 @@ impl BrowserDriver for BidiDriver {
                 .await?;
                 Ok(Some(format!("pressed {key}")))
             }
-            CtlCommand::Goto { url } => {
+            CtlCommand::Goto { url, .. } => {
                 self.send_cmd(
                     "browsingContext.navigate",
                     json!({
@@ -830,6 +830,11 @@ impl BrowserDriver for BidiDriver {
             CtlCommand::Shortcut { keys } => {
                 tab.record_timeline_shortcut(keys.clone());
                 Ok(Some(format!("shortcut {}", keys.join("+"))))
+            }
+            CtlCommand::Headers { .. }
+            | CtlCommand::InitScript { .. }
+            | CtlCommand::ClearCookies => {
+                bail!("command not supported by WebDriver BiDi driver")
             }
             CtlCommand::Close
             | CtlCommand::WaitMs { .. }

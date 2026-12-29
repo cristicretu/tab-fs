@@ -119,6 +119,9 @@ pub trait BrowserDriver: Send + Sync {
 
     async fn execute_command(&self, tab: &TabEntry, cmd: &CtlCommand) -> Result<Option<String>>;
     async fn create_tab(&self, url: &str) -> Result<Arc<TabEntry>>;
+    async fn create_tab_isolated(&self, url: &str) -> Result<Arc<TabEntry>> {
+        self.create_tab(url).await
+    }
     async fn close_tab(&self, tab: &TabEntry) -> Result<()>;
     async fn sync_tabs(&self) -> Result<()> {
         Ok(())
@@ -1101,12 +1104,27 @@ impl BrowserManager {
         let driver = self
             .driver_for_browser(browser_id)
             .ok_or_else(|| anyhow!("browser '{browser_id}' is not connected"))?;
-        let norm = if url.trim().is_empty() {
+        let trimmed = url.trim();
+        let (isolated, raw_url) = if trimmed.eq_ignore_ascii_case("isolated") {
+            (true, "")
+        } else if let Some(rest) = trimmed
+            .strip_prefix("isolated ")
+            .or_else(|| trimmed.strip_prefix("ISOLATED "))
+        {
+            (true, rest.trim())
+        } else {
+            (false, trimmed)
+        };
+        let norm = if raw_url.is_empty() {
             "about:blank".to_string()
         } else {
-            normalize_url(url.trim().to_string())
+            normalize_url(raw_url.to_string())
         };
-        let tab = driver.create_tab(&norm).await?;
+        let tab = if isolated {
+            driver.create_tab_isolated(&norm).await?
+        } else {
+            driver.create_tab(&norm).await?
+        };
         if let Some(rec) = self.registry.browsers.get(browser_id) {
             let line = format!("{}/{}\n", browser_id, tab.slug.read());
             *rec.last_new_tab.write() = crate::state::CachedBytes {

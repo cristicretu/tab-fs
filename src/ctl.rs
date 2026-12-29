@@ -1,4 +1,5 @@
 use anyhow::{Result, bail};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CtlCommand {
@@ -43,7 +44,10 @@ pub enum CtlCommand {
         keys: Vec<String>,
     },
     Key { key: String },
-    Goto { url: String },
+    Goto { url: String, fast: bool },
+    Headers { headers: BTreeMap<String, String> },
+    InitScript { source: String },
+    ClearCookies,
     Scroll {
         direction: String,
         amount: f64,
@@ -181,8 +185,32 @@ pub fn parse_ctl_command(line: &str) -> Result<CtlCommand> {
                 bail!("usage: goto <url>");
             }
             let url = normalize_url(strip_quotes(rest));
-            Ok(CtlCommand::Goto { url })
+            Ok(CtlCommand::Goto { url, fast: false })
         }
+        "goto-now" | "goto-fast" => {
+            if rest.is_empty() {
+                bail!("usage: goto-now <url>");
+            }
+            let url = normalize_url(strip_quotes(rest));
+            Ok(CtlCommand::Goto { url, fast: true })
+        }
+        "headers" => {
+            if rest.is_empty() {
+                bail!("usage: headers {{\"Header\":\"Value\"}}");
+            }
+            let headers: BTreeMap<String, String> = serde_json::from_str(rest)
+                .map_err(|e| anyhow::anyhow!("invalid headers JSON: {e}"))?;
+            Ok(CtlCommand::Headers { headers })
+        }
+        "init-script" => {
+            if rest.is_empty() {
+                bail!("usage: init-script <js>");
+            }
+            Ok(CtlCommand::InitScript {
+                source: rest.to_string(),
+            })
+        }
+        "clear-cookies" => Ok(CtlCommand::ClearCookies),
         "scroll" => parse_scroll_cmd(rest),
         "wait" => {
             let (sub, val) = split_first_token(rest);
@@ -598,7 +626,8 @@ mod tests {
         assert_eq!(
             parse_ctl_command("goto localhost:3000").unwrap(),
             CtlCommand::Goto {
-                url: "https://localhost:3000".into()
+                url: "https://localhost:3000".into(),
+                fast: false,
             }
         );
         assert_eq!(
