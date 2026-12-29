@@ -48,6 +48,7 @@ pub enum CtlCommand {
     Headers { headers: BTreeMap<String, String> },
     InitScript { source: String },
     ClearCookies,
+    ClearOrigin { origin: Option<String> },
     Scroll {
         direction: String,
         amount: f64,
@@ -211,6 +212,14 @@ pub fn parse_ctl_command(line: &str) -> Result<CtlCommand> {
             })
         }
         "clear-cookies" => Ok(CtlCommand::ClearCookies),
+        "clear-origin" | "clear-site" => {
+            let origin = if rest.is_empty() {
+                None
+            } else {
+                Some(strip_quotes(rest))
+            };
+            Ok(CtlCommand::ClearOrigin { origin })
+        }
         "scroll" => parse_scroll_cmd(rest),
         "wait" => {
             let (sub, val) = split_first_token(rest);
@@ -759,6 +768,23 @@ mod tests {
         assert_eq!(
             parse_ctl_command("record stop").unwrap(),
             CtlCommand::RecordStop
+        );
+        assert_eq!(
+            parse_ctl_command("clear-origin").unwrap(),
+            CtlCommand::ClearOrigin { origin: None }
+        );
+        assert_eq!(
+            parse_ctl_command("clear-origin http://t1.localhost:3000").unwrap(),
+            CtlCommand::ClearOrigin {
+                origin: Some("http://t1.localhost:3000".into()),
+            }
+        );
+        assert_eq!(
+            parse_ctl_command("goto-now https://example.com").unwrap(),
+            CtlCommand::Goto {
+                url: "https://example.com".into(),
+                fast: true,
+            }
         );
     }
 }

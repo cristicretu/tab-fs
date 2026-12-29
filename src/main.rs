@@ -3,7 +3,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use nfsserve::tcp::{NFSTcp, NFSTcpListener};
 use std::path::PathBuf;
 use std::time::Duration;
-use tab_fs::browser::{BrowserManager, ScreencastMode, launch_browser};
+use tab_fs::browser::{BrowserManager, ScreencastMode, launch_browser_with_options};
 use tab_fs::mount::{expand_tilde, mount_nfs_macos, unmount_macos};
 use tab_fs::plugin::{
     PluginLang, discover_plugins, init_plugin, link_plugin, plugin_spec_json, remove_plugin,
@@ -92,6 +92,10 @@ enum Commands {
         #[arg(long)]
         headless: bool,
 
+        /// Optimize headless launch for fast parallel E2E runs (1x DPR, 1024x768).
+        #[arg(long)]
+        fast: bool,
+
         /// Initial URL to open.
         #[arg(long)]
         url: Option<String>,
@@ -147,6 +151,10 @@ struct Cli {
     #[arg(long)]
     no_safari: bool,
 
+    /// Skip CDP Network.* event logging & response body buffering for high-throughput parallel E2E.
+    #[arg(long)]
+    no_network: bool,
+
     /// Optional CDP compositor screencast ring buffer (off, jpeg, png). Default 'off' avoids
     /// WebSocket head-of-line blocking and yields faster cold screenshots & lower p95 latency.
     #[arg(long, value_enum, default_value_t = ScreencastArg::Off)]
@@ -196,6 +204,7 @@ async fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(env_filter)
         .with_target(false)
+        .with_writer(std::io::stderr)
         .init();
 
     if let Some(cmd) = cli.command {
@@ -204,6 +213,7 @@ async fn main() -> Result<()> {
                 browser,
                 port,
                 headless,
+                fast,
                 url,
             } => {
                 let Some(kind) = BrowserKind::parse_name(&browser) else {
@@ -212,7 +222,7 @@ async fn main() -> Result<()> {
                     );
                 };
                 let (debug_port, pid) =
-                    launch_browser(kind, port, headless, url.as_deref()).await?;
+                    launch_browser_with_options(kind, port, headless, fast, url.as_deref()).await?;
                 println!(
                     "launched {} (pid={}, debug_port={})",
                     kind.display_name(),
@@ -308,6 +318,9 @@ async fn main() -> Result<()> {
 
     let registry = TabRegistry::new();
     let manager = BrowserManager::new(registry.clone(), cli.screencast.into());
+    if cli.no_network {
+        manager.set_no_network(true);
+    }
 
     // Initial discovery before mount
     manager

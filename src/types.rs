@@ -50,7 +50,9 @@ impl BrowserKind {
             "brave" => Some(Self::Brave),
             "edge" => Some(Self::Edge),
             "arc" => Some(Self::Arc),
-            "chromium" => Some(Self::Chromium),
+            "chromium" | "headless-shell" | "chrome-headless-shell" | "shell" => {
+                Some(Self::Chromium)
+            }
             _ => None,
         }
     }

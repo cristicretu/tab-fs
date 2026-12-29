@@ -107,6 +107,9 @@ async fn detect_browser_kind(
         if comm.contains("arc") {
             return BrowserKind::Arc;
         }
+        if comm.contains("headless-shell") || comm.contains("headless_shell") {
+            return BrowserKind::Chromium;
+        }
         if comm.contains("chrome") {
             return BrowserKind::Chrome;
         }
@@ -135,6 +138,7 @@ pub struct CdpDriver {
     kind: BrowserKind,
     registry: Arc<TabRegistry>,
     screencast_mode: ScreencastMode,
+    no_network: bool,
     tx: mpsc::UnboundedSender<String>,
     next_id: AtomicU64,
     pending: Arc<DashMap<u64, oneshot::Sender<Result<Value>>>>,
@@ -157,6 +161,16 @@ impl CdpDriver {
         probe: CdpProbe,
         registry: Arc<TabRegistry>,
         screencast_mode: ScreencastMode,
+    ) -> Result<Arc<Self>> {
+        Self::connect_with_options(browser_id, probe, registry, screencast_mode, false).await
+    }
+
+    pub async fn connect_with_options(
+        browser_id: String,
+        probe: CdpProbe,
+        registry: Arc<TabRegistry>,
+        screencast_mode: ScreencastMode,
+        no_network: bool,
     ) -> Result<Arc<Self>> {
         let (ws_stream, _) = tokio_tungstenite::connect_async(&probe.ws_url)
             .await
@@ -188,6 +202,7 @@ impl CdpDriver {
             kind: probe.kind,
             registry: registry.clone(),
             screencast_mode,
+            no_network,
             tx: tx.clone(),
             next_id: AtomicU64::new(1),
             pending: pending.clone(),
@@ -216,6 +231,10 @@ impl CdpDriver {
             while let Some(frame) = ws_read.next().await {
                 match frame {
                     Ok(Message::Text(txt)) => {
+                        // Zero-allocation drop of Network.* event storm in --no-network high-throughput mode
+                        if driver_r.no_network && txt.contains("\"method\":\"Network.") {
+                            continue;
+                        }
                         // Zero-Value fast paths for large base64 screenshot & screencast payloads
                         if driver_r.try_handle_binary_reply(&txt) {
                             continue;
@@ -514,11 +533,12 @@ impl CdpDriver {
         );
         self.send_fire_and_forget(Some(&sid), "Runtime.enable", json!({}));
         self.send_fire_and_forget(Some(&sid), "Log.enable", json!({}));
-        self.send_fire_and_forget(
-            Some(&sid),
-            "Network.enable",
-            json!({ "maxTotalBufferSize": 16_777_216, "maxResourceBufferSize": 4_194_304 }),
-        );
+        let net_params = if self.no_network {
+            json!({ "maxTotalBufferSize": 0, "maxResourceBufferSize": 0 })
+        } else {
+            json!({ "maxTotalBufferSize": 16_777_216, "maxResourceBufferSize": 4_194_304 })
+        };
+        self.send_fire_and_forget(Some(&sid), "Network.enable", net_params);
         self.send_fire_and_forget(
             Some(&sid),
             "Target.setAutoAttach",
@@ -2118,13 +2138,11 @@ impl BrowserDriver for CdpDriver {
             CtlCommand::InitScript { source } => {
                 let old_id = tab.user_init_script_id.write().take();
                 if let Some(old_id) = old_id {
-                    let _ = self
-                        .send_cmd(
-                            Some(&sid),
-                            "Page.removeScriptToEvaluateOnNewDocument",
-                            json!({ "identifier": old_id }),
-                        )
-                        .await;
+                    self.send_fire_and_forget(
+                        Some(&sid),
+                        "Page.removeScriptToEvaluateOnNewDocument",
+                        json!({ "identifier": old_id }),
+                    );
                 }
                 if source.trim().eq_ignore_ascii_case("clear") {
                     return Ok(Some("cleared init script".to_string()));
@@ -2146,6 +2164,63 @@ impl BrowserDriver for CdpDriver {
                     .await?;
                 Ok(Some("cleared cookies".to_string()))
             }
+            CtlCommand::ClearOrigin { origin } => {
+                let raw_origin = match origin {
+                    Some(o) => o.clone(),
+                    None => tab.url.read().clone(),
+                };
+                let parsed = url::Url::parse(&raw_origin)
+                    .with_context(|| format!("invalid origin '{raw_origin}'"))?;
+                let origin_str = parsed.origin().ascii_serialization();
+                let target_host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+                // 1. Delete every cookie belonging to this exact host (including httpOnly),
+                //    leaving sibling subdomain origins (e.g. t1.localhost vs t2.localhost) intact.
+                let url_with_slash = format!("{origin_str}/");
+                if let Ok(res) = self
+                    .send_cmd(
+                        Some(&sid),
+                        "Network.getCookies",
+                        json!({ "urls": [&url_with_slash] }),
+                    )
+                    .await
+                    && let Some(cookies) = res.get("cookies").and_then(|v| v.as_array())
+                {
+                    for c in cookies {
+                        let name = c.get("name").and_then(|v| v.as_str()).unwrap_or_default();
+                        let domain = c
+                            .get("domain")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default();
+                        let path = c.get("path").and_then(|v| v.as_str()).unwrap_or("/");
+                        if name.is_empty() {
+                            continue;
+                        }
+                        let norm_domain = domain.trim_start_matches('.').to_ascii_lowercase();
+                        if norm_domain == target_host || domain.is_empty() {
+                            self.send_fire_and_forget(
+                                Some(&sid),
+                                "Network.deleteCookies",
+                                json!({
+                                    "name": name,
+                                    "domain": domain,
+                                    "path": path
+                                }),
+                            );
+                        }
+                    }
+                }
+                // 2. Clear localStorage + sessionStorage for this exact origin (acts as ordered CDP barrier)
+                self.send_cmd(
+                    Some(&sid),
+                    "Storage.clearDataForOrigin",
+                    json!({
+                        "origin": origin_str,
+                        "storageTypes": "local_storage,session_storage"
+                    }),
+                )
+                .await?;
+                Ok(Some(format!("cleared origin storage for {origin_str}")))
+            }
             CtlCommand::Close
             | CtlCommand::WaitMs { .. }
             | CtlCommand::WaitText { .. }
@@ -2160,11 +2235,20 @@ impl BrowserDriver for CdpDriver {
     }
 
     async fn create_tab(&self, url: &str) -> Result<Arc<TabEntry>> {
-        self.create_tab_inner(url, false).await
+        self.create_tab_inner(url, false, false).await
     }
 
     async fn create_tab_isolated(&self, url: &str) -> Result<Arc<TabEntry>> {
-        self.create_tab_inner(url, true).await
+        self.create_tab_inner(url, true, false).await
+    }
+
+    async fn create_tab_with_options(
+        &self,
+        url: &str,
+        isolated: bool,
+        new_window: bool,
+    ) -> Result<Arc<TabEntry>> {
+        self.create_tab_inner(url, isolated, new_window).await
     }
 
     async fn close_tab(&self, tab: &TabEntry) -> Result<()> {
@@ -2193,7 +2277,12 @@ impl BrowserDriver for CdpDriver {
 }
 
 impl CdpDriver {
-    async fn create_tab_inner(&self, url: &str, isolated: bool) -> Result<Arc<TabEntry>> {
+    async fn create_tab_inner(
+        &self,
+        url: &str,
+        isolated: bool,
+        new_window: bool,
+    ) -> Result<Arc<TabEntry>> {
         let ctx_id = if isolated {
             let ctx = self
                 .send_cmd(
@@ -2211,6 +2300,9 @@ impl CdpDriver {
         let mut params = json!({ "url": url });
         if let Some(ref cid) = ctx_id {
             params["browserContextId"] = json!(cid);
+        }
+        if new_window {
+            params["newWindow"] = json!(true);
         }
         let res = self.send_cmd(None, "Target.createTarget", params).await?;
         let tid = res

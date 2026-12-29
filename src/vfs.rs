@@ -1267,19 +1267,22 @@ impl NFSFileSystem for TabFsVfs {
                     }
                     TabFileKind::Eval => {
                         if offset == 0 && data.len() < 100_000 {
+                            let write_mtime = clock.next();
                             let trimmed = text.trim();
                             if !trimmed.is_empty()
                                 && let Err(e) = self.manager.execute_eval(&tab, trimmed).await
                             {
                                 tab.set_eval_result(format!("ERROR: {e:#}\n"), clock);
                             }
-                            let res = tab.eval_result.read();
+                            // Return a strictly older `write_mtime` than `eval_result.mtime` so
+                            // macOS NFS UBC (`noac`) always sees an mtime mismatch on the next
+                            // `GETATTR` and never serves back the written JS bytes from page cache!
                             Ok(self.make_fattr(
                                 id,
                                 ftype3::NF3REG,
                                 0o644,
-                                res.bytes.len() as u64,
-                                res.mtime,
+                                data.len() as u64,
+                                write_mtime,
                             ))
                         } else {
                             {
@@ -1305,6 +1308,7 @@ impl NFSFileSystem for TabFsVfs {
                 }
             }
             VNode::BrowserNew { browser_id } => {
+                let write_mtime = clock.next();
                 let url = String::from_utf8_lossy(data).trim().to_string();
                 let _ = self
                     .manager
@@ -1319,7 +1323,7 @@ impl NFSFileSystem for TabFsVfs {
                     ftype3::NF3REG,
                     0o644,
                     data.len() as u64,
-                    clock.next(),
+                    write_mtime,
                 ))
             }
             _ => Err(nfsstat3::NFS3ERR_ROFS),
@@ -1362,9 +1366,12 @@ impl NFSFileSystem for TabFsVfs {
 
     async fn create_exclusive(
         &self,
-        _dirid: fileid3,
-        _filename: &filename3,
+        dirid: fileid3,
+        filename: &filename3,
     ) -> Result<fileid3, nfsstat3> {
+        if self.lookup(dirid, filename).await.is_ok() {
+            return Err(nfsstat3::NFS3ERR_EXIST);
+        }
         Err(nfsstat3::NFS3ERR_ROFS)
     }
 

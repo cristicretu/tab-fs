@@ -122,6 +122,18 @@ pub trait BrowserDriver: Send + Sync {
     async fn create_tab_isolated(&self, url: &str) -> Result<Arc<TabEntry>> {
         self.create_tab(url).await
     }
+    async fn create_tab_with_options(
+        &self,
+        url: &str,
+        isolated: bool,
+        _new_window: bool,
+    ) -> Result<Arc<TabEntry>> {
+        if isolated {
+            self.create_tab_isolated(url).await
+        } else {
+            self.create_tab(url).await
+        }
+    }
     async fn close_tab(&self, tab: &TabEntry) -> Result<()>;
     async fn sync_tabs(&self) -> Result<()> {
         Ok(())
@@ -183,6 +195,7 @@ pub struct BrowserManager {
     pub drivers: DashMap<String, Arc<dyn BrowserDriver>>,
     connected_endpoints: DashMap<String, String>, // endpoint -> browser_id
     pub screencast_mode: ScreencastMode,
+    pub no_network: std::sync::atomic::AtomicBool,
 }
 
 impl BrowserManager {
@@ -192,7 +205,13 @@ impl BrowserManager {
             drivers: DashMap::new(),
             connected_endpoints: DashMap::new(),
             screencast_mode,
+            no_network: std::sync::atomic::AtomicBool::new(false),
         })
+    }
+
+    pub fn set_no_network(&self, enabled: bool) {
+        self.no_network
+            .store(enabled, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub fn driver_for_browser(&self, browser_id: &str) -> Option<Arc<dyn BrowserDriver>> {
@@ -241,11 +260,12 @@ impl BrowserManager {
 
         let probe = cdp::probe_cdp_port(port, hint_kind).await?;
         let browser_id = self.allocate_browser_id(probe.kind, custom_id);
-        let driver = cdp::CdpDriver::connect(
+        let driver = cdp::CdpDriver::connect_with_options(
             browser_id.clone(),
             probe,
             self.registry.clone(),
             self.screencast_mode,
+            self.no_network.load(std::sync::atomic::Ordering::Relaxed),
         )
         .await?;
 
@@ -1105,26 +1125,46 @@ impl BrowserManager {
             .driver_for_browser(browser_id)
             .ok_or_else(|| anyhow!("browser '{browser_id}' is not connected"))?;
         let trimmed = url.trim();
-        let (isolated, raw_url) = if trimmed.eq_ignore_ascii_case("isolated") {
-            (true, "")
-        } else if let Some(rest) = trimmed
-            .strip_prefix("isolated ")
-            .or_else(|| trimmed.strip_prefix("ISOLATED "))
-        {
-            (true, rest.trim())
-        } else {
-            (false, trimmed)
-        };
-        let norm = if raw_url.is_empty() {
+        let mut isolated = false;
+        let mut new_window = false;
+        let mut rest = trimmed;
+        loop {
+            let low = rest.to_ascii_lowercase();
+            if low == "isolated-window" || low == "window-isolated" {
+                isolated = true;
+                new_window = true;
+                rest = "";
+                break;
+            } else if low.starts_with("isolated-window ") || low.starts_with("window-isolated ") {
+                isolated = true;
+                new_window = true;
+                rest = rest[16..].trim();
+            } else if low == "isolated" {
+                isolated = true;
+                rest = "";
+                break;
+            } else if low.starts_with("isolated ") {
+                isolated = true;
+                rest = rest[9..].trim();
+            } else if low == "window" {
+                new_window = true;
+                rest = "";
+                break;
+            } else if low.starts_with("window ") {
+                new_window = true;
+                rest = rest[7..].trim();
+            } else {
+                break;
+            }
+        }
+        let norm = if rest.is_empty() {
             "about:blank".to_string()
         } else {
-            normalize_url(raw_url.to_string())
+            normalize_url(rest.to_string())
         };
-        let tab = if isolated {
-            driver.create_tab_isolated(&norm).await?
-        } else {
-            driver.create_tab(&norm).await?
-        };
+        let tab = driver
+            .create_tab_with_options(&norm, isolated, new_window)
+            .await?;
         if let Some(rec) = self.registry.browsers.get(browser_id) {
             let line = format!("{}/{}\n", browser_id, tab.slug.read());
             *rec.last_new_tab.write() = crate::state::CachedBytes {
@@ -1181,10 +1221,30 @@ pub async fn launch_browser(
     headless: bool,
     initial_url: Option<&str>,
 ) -> Result<(u16, u32)> {
+    launch_browser_with_options(kind, port, headless, false, initial_url).await
+}
+
+pub async fn launch_browser_with_options(
+    kind: BrowserKind,
+    port: Option<u16>,
+    headless: bool,
+    fast: bool,
+    initial_url: Option<&str>,
+) -> Result<(u16, u32)> {
     let url = initial_url.unwrap_or("about:blank");
     match kind {
         BrowserKind::Chrome | BrowserKind::Helium | BrowserKind::Brave | BrowserKind::Edge | BrowserKind::Chromium => {
-            let (bin, default_port) = find_chromium_binary(kind)?;
+            let (bin, default_port, is_headless_shell) = if kind == BrowserKind::Chromium {
+                if let Some(shell_bin) = find_headless_shell_binary() {
+                    (shell_bin, 9227, true)
+                } else {
+                    let (b, p) = find_chromium_binary(kind)?;
+                    (b, p, false)
+                }
+            } else {
+                let (b, p) = find_chromium_binary(kind)?;
+                (b, p, false)
+            };
             let debug_port = port.unwrap_or(default_port);
             let profile_dir = dirs::home_dir()
                 .unwrap_or_else(std::env::temp_dir)
@@ -1193,10 +1253,31 @@ pub async fn launch_browser(
             std::fs::create_dir_all(&profile_dir)?;
 
             let mut cmd = Command::new(&bin);
-            if headless {
-                cmd.arg("--headless=new")
-                    .arg("--window-size=1440,900")
-                    .arg("--force-device-scale-factor=2");
+            if headless || is_headless_shell {
+                if !is_headless_shell {
+                    cmd.arg("--headless=new");
+                }
+                cmd.arg("--disable-background-timer-throttling")
+                    .arg("--disable-backgrounding-occluded-windows")
+                    .arg("--disable-renderer-backgrounding")
+                    .arg("--disable-ipc-flooding-protection")
+                    .arg("--disable-background-networking")
+                    .arg("--disable-extensions")
+                    .arg("--disable-sync")
+                    .arg("--disable-default-apps")
+                    .arg("--disable-component-update")
+                    .arg("--mute-audio")
+                    .arg("--disable-features=Translate,BackForwardCache,AcceptCHFrame,MediaRouter,OptimizationHints");
+                if is_headless_shell {
+                    cmd.arg("--user-agent=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36");
+                }
+                if fast {
+                    cmd.arg("--window-size=1024,768")
+                        .arg("--force-device-scale-factor=1");
+                } else {
+                    cmd.arg("--window-size=1440,900")
+                        .arg("--force-device-scale-factor=2");
+                }
             }
             cmd.arg(format!("--remote-debugging-port={debug_port}"))
                 .arg(format!("--user-data-dir={}", profile_dir.display()))
@@ -1265,6 +1346,51 @@ pub async fn launch_browser(
         }
         BrowserKind::Arc => bail!("Arc launch is not supported; pass --cdp-port for a running Arc instance"),
     }
+}
+
+pub fn find_headless_shell_binary() -> Option<PathBuf> {
+    if let Ok(explicit) = std::env::var("TAB_FS_HEADLESS_SHELL") {
+        let p = PathBuf::from(explicit);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Ok(path_env) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_env) {
+            let cand = dir.join("chrome-headless-shell");
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    let home = dirs::home_dir()?;
+    let cache_roots = [
+        home.join("Library/Caches/ms-playwright"),
+        home.join(".cache/ms-playwright"),
+    ];
+    let mut matches: Vec<PathBuf> = Vec::new();
+    for root in cache_roots {
+        let Ok(rd) = std::fs::read_dir(&root) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !name.starts_with("chromium_headless_shell-") {
+                continue;
+            }
+            let Ok(sub) = std::fs::read_dir(entry.path()) else {
+                continue;
+            };
+            for sub_entry in sub.flatten() {
+                let cand = sub_entry.path().join("chrome-headless-shell");
+                if cand.is_file() {
+                    matches.push(cand);
+                }
+            }
+        }
+    }
+    matches.sort();
+    matches.pop()
 }
 
 pub fn find_chromium_binary(kind: BrowserKind) -> Result<(PathBuf, u16)> {
