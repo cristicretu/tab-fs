@@ -123,7 +123,7 @@ To keep proprietary post-processing, presets, or branding in a separate private 
   "name": "@acme/my-recorder",
   "type": "module",
   "dependencies": {
-    "@cristicretu/tab-fs": "^0.1.1"
+    "@cristicretu/tab-fs": "^0.1.2"
   },
   "bin": {
     "my-recorder": "bin/cli.mjs"
