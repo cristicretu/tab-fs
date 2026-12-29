@@ -495,6 +495,8 @@ async fn e2e_chrome_live_nfs_v3_and_macos_mount() {
         let chrome_dir = nfs.lookup(&root_fh, "chrome").unwrap();
         let before_count = nfs.readdir(&chrome_dir).len();
         let new_fh = nfs.lookup(&chrome_dir, "new").unwrap();
+        // Every open gets its own handle, or macOS would merge simultaneous writes and lose all but one
+        assert_ne!(new_fh, nfs.lookup(&chrome_dir, "new").unwrap());
         nfs.truncate_and_write(&new_fh, format!("{base_url_clone}/frame\n").as_bytes());
         let (new_slug_bytes, _) = nfs.read_file_with_attr(&new_fh);
         let new_slug_full = String::from_utf8(new_slug_bytes).unwrap();

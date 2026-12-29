@@ -174,6 +174,8 @@ pub struct TabFsVfs {
     id_to_node: DashMap<fileid3, VNode>,
     node_to_id: DashMap<VNode, fileid3>,
     next_id: AtomicU64,
+    /// Lookups of `new` so far, see [`Self::fresh`].
+    opens: AtomicU64,
     uid: u32,
     gid: u32,
 }
@@ -192,6 +194,7 @@ impl TabFsVfs {
             id_to_node,
             node_to_id,
             next_id: AtomicU64::new(ROOT_ID + 1),
+            opens: AtomicU64::new(0),
             uid,
             gid,
         }
@@ -212,9 +215,17 @@ impl TabFsVfs {
         }
     }
 
+    /// A new id for the same node, with a counter in the upper half that `get_node` ignores.
+    ///
+    /// macOS keeps one page cache per id, so when several programs write to `new` at the same moment
+    /// the last one replaces the others before anything is sent here. With an id each, every write arrives.
+    fn fresh(&self, id: fileid3) -> fileid3 {
+        id | (self.opens.fetch_add(1, Ordering::Relaxed) + 1) << 32
+    }
+
     fn get_node(&self, id: fileid3) -> Result<VNode, nfsstat3> {
         self.id_to_node
-            .get(&id)
+            .get(&(id & u64::from(u32::MAX)))
             .map(|r| r.value().clone())
             .ok_or(nfsstat3::NFS3ERR_STALE)
     }
@@ -794,7 +805,7 @@ impl NFSFileSystem for TabFsVfs {
                 }
                 match name {
                     "capabilities.json" => Ok(self.intern(VNode::BrowserCapabilities { browser_id })),
-                    "new" => Ok(self.intern(VNode::BrowserNew { browser_id })),
+                    "new" => Ok(self.fresh(self.intern(VNode::BrowserNew { browser_id }))),
                     "active" => {
                         if self
                             .manager
@@ -885,7 +896,8 @@ impl NFSFileSystem for TabFsVfs {
                 if !self.manager.registry.browsers.contains_key(browser_id) {
                     return Err(nfsstat3::NFS3ERR_NOENT);
                 }
-                Ok(self.fast_dir_attr(id, self.root_mtime()))
+                // Always newer, so macOS looks `new` up again for every open instead of reusing its id
+                Ok(self.fast_dir_attr(id, self.manager.registry.clock.next()))
             }
             VNode::BrowserCapabilities { ref browser_id } => {
                 let rec = self
