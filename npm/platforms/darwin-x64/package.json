@@ -1,0 +1,23 @@
+{
+  "name": "tab-fs-darwin-x64",
+  "version": "0.1.0",
+  "description": "Prebuilt macOS x64 binary for tab-fs",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cristicretu/tab-fs.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "files": [
+    "bin/",
+    "LICENSE"
+  ]
+}

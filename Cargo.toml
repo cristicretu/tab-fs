@@ -1,0 +1,42 @@
+[package]
+name = "tab-fs"
+version = "0.1.0"
+edition = "2024"
+description = "Plan 9 /proc for live browsers on macOS via zero-kext localhost NFSv3"
+license = "MIT"
+repository = "https://github.com/cristicretu/tab-fs"
+homepage = "https://github.com/cristicretu/tab-fs#readme"
+readme = "README.md"
+keywords = ["browser", "cdp", "webdriver-bidi", "nfs", "filesystem", "macos"]
+categories = ["command-line-utilities", "filesystem", "web-programming"]
+
+[dependencies]
+anyhow = "1"
+async-trait = "0.1"
+base64 = "0.22"
+bytes = "1"
+clap = { version = "4", features = ["derive", "env"] }
+dashmap = "6"
+dirs = "5"
+futures-util = "0.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+libc = "0.2"
+nfsserve = "0.11.0"
+parking_lot = "0.12"
+png = "0.17"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time", "process", "fs", "io-util", "net"] }
+tokio-tungstenite = "0.26"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

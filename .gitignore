@@ -1,0 +1,11 @@
+/target
+.DS_Store
+*.swp
+*.swo
+/tmp-*
+npm/platforms/*/bin/
+npm/platforms/*/LICENSE
+npm/tab-fs/README.md
+npm/tab-fs/PLUGINS.md
+npm/tab-fs/LICENSE
+npm/tab-fs/SKILL.md

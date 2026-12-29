@@ -1,0 +1,70 @@
+{
+  "name": "tab-fs",
+  "version": "0.1.0",
+  "description": "Plan 9 /proc for live browsers on macOS via zero-kext localhost NFSv3",
+  "license": "MIT",
+  "type": "module",
+  "homepage": "https://github.com/cristicretu/tab-fs#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cristicretu/tab-fs.git"
+  },
+  "bugs": {
+    "url": "https://github.com/cristicretu/tab-fs/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "bin": {
+    "tab-fs": "bin/tab-fs.js"
+  },
+  "main": "./index.mjs",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.mjs"
+    },
+    "./plugin": {
+      "types": "./plugin.d.ts",
+      "import": "./plugin.mjs"
+    }
+  },
+  "files": [
+    "bin/",
+    "index.mjs",
+    "index.d.ts",
+    "plugin.mjs",
+    "plugin.d.ts",
+    "README.md",
+    "PLUGINS.md",
+    "LICENSE",
+    "SKILL.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64",
+    "x64"
+  ],
+  "optionalDependencies": {
+    "tab-fs-darwin-arm64": "0.1.0",
+    "tab-fs-darwin-x64": "0.1.0"
+  },
+  "keywords": [
+    "browser",
+    "cdp",
+    "webdriver-bidi",
+    "nfs",
+    "filesystem",
+    "macos",
+    "automation",
+    "ai-agents",
+    "screen-recording",
+    "plugins"
+  ]
+}

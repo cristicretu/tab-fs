@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Unit & protocol tests
+        run: |
+          cargo test --locked --lib
+          cargo test --locked --test e2e_live mock_bidi_protocol_full_lifecycle
+          cargo test --locked --test e2e_live safari_capabilities_are_honest
+      - name: Script & npm wrapper syntax checks
+        run: |
+          sh -n scripts/install.sh
+          node --check scripts/stage-npm.mjs npm/tab-fs/bin/tab-fs.js npm/tab-fs/index.mjs npm/tab-fs/plugin.mjs
