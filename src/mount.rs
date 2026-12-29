@@ -20,10 +20,12 @@ pub fn expand_tilde(path: &Path) -> PathBuf {
 }
 
 /// Mounts the localhost NFSv3 server on macOS with `noac` so dynamic browser state,
-/// screenshots, and console logs never suffer stale kernel attribute/data caching.
+/// screenshots, and console logs never suffer stale kernel attribute/data caching,
+/// and `dumbtimer` so macOS does not collapse its adaptive RPC timeout from sub-ms
+/// metadata replies and spuriously retransmit slower `eval`/`goto` writes.
 pub async fn mount_nfs_macos(port: u16, mountpoint: &Path) -> Result<()> {
     let opts = format!(
-        "rw,nolocks,vers=3,tcp,rsize=131072,wsize=131072,soft,intr,timeo=100,retrans=3,noac,port={port},mountport={port}"
+        "rw,nolocks,vers=3,tcp,rsize=131072,wsize=131072,soft,intr,timeo=300,retrans=3,dumbtimer,noac,port={port},mountport={port}"
     );
     let output = Command::new("/sbin/mount_nfs")
         .args(["-o", &opts, "127.0.0.1:/"])
