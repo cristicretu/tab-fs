@@ -4,7 +4,7 @@ use nfsserve::tcp::{NFSTcp, NFSTcpListener};
 use std::path::PathBuf;
 use std::time::Duration;
 use tab_fs::browser::{BrowserManager, ScreencastMode, launch_browser_with_full_options};
-use tab_fs::mount::{expand_tilde, mount_nfs_macos, unmount_macos};
+use tab_fs::mount::{expand_tilde, mount_nfs_macos, unmount_dead, unmount_macos};
 use tab_fs::plugin::{
     PluginLang, discover_plugins, init_plugin, link_plugin, plugin_spec_json, remove_plugin,
 };
@@ -317,6 +317,7 @@ async fn main() -> Result<()> {
         .unwrap_or_else(|| PathBuf::from("~/tabs"));
     let mountpoint_raw = expand_tilde(&raw_mount);
     if !cli.no_mount {
+        unmount_dead(&mountpoint_raw).await?;
         std::fs::create_dir_all(&mountpoint_raw).with_context(|| {
             format!(
                 "failed to create mountpoint directory {}",

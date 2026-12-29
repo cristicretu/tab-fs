@@ -248,8 +248,8 @@ impl BrowserManager {
         custom_id: Option<&str>,
     ) -> Result<String> {
         let ep = format!("cdp://127.0.0.1:{port}");
-        if let Some(existing) = self.connected_endpoints.get(&ep) {
-            let id = existing.value().clone();
+        let existing = self.connected_endpoints.get(&ep).map(|e| e.value().clone());
+        if let Some(id) = existing {
             if self.drivers.get(&id).is_some_and(|d| d.is_alive()) {
                 return Ok(id);
             }
@@ -282,8 +282,8 @@ impl BrowserManager {
 
     pub async fn connect_bidi_ws(&self, ws_url: &str, custom_id: Option<&str>) -> Result<String> {
         let ep = format!("bidi://{ws_url}");
-        if let Some(existing) = self.connected_endpoints.get(&ep) {
-            let id = existing.value().clone();
+        let existing = self.connected_endpoints.get(&ep).map(|e| e.value().clone());
+        if let Some(id) = existing {
             if self.drivers.get(&id).is_some_and(|d| d.is_alive()) {
                 return Ok(id);
             }
@@ -308,11 +308,11 @@ impl BrowserManager {
 
     pub async fn connect_safari_applescript(&self) -> Result<String> {
         let ep = "safari://applescript".to_string();
-        if let Some(existing) = self.connected_endpoints.get(&ep) {
-            let id = existing.value().clone();
-            if self.drivers.get(&id).is_some_and(|d| d.is_alive()) {
-                return Ok(id);
-            }
+        let existing = self.connected_endpoints.get(&ep).map(|e| e.value().clone());
+        if let Some(id) = existing
+            && self.drivers.get(&id).is_some_and(|d| d.is_alive())
+        {
+            return Ok(id);
         }
         let browser_id = self.allocate_browser_id(BrowserKind::Safari, Some("safari"));
         let driver = safari::SafariAppleScriptDriver::connect(
@@ -328,11 +328,11 @@ impl BrowserManager {
 
     pub async fn connect_safari_webdriver(&self, port: u16, custom_id: Option<&str>) -> Result<String> {
         let ep = format!("safari-wd://127.0.0.1:{port}");
-        if let Some(existing) = self.connected_endpoints.get(&ep) {
-            let id = existing.value().clone();
-            if self.drivers.get(&id).is_some_and(|d| d.is_alive()) {
-                return Ok(id);
-            }
+        let existing = self.connected_endpoints.get(&ep).map(|e| e.value().clone());
+        if let Some(id) = existing
+            && self.drivers.get(&id).is_some_and(|d| d.is_alive())
+        {
+            return Ok(id);
         }
         let browser_id = self.allocate_browser_id(BrowserKind::Safari, custom_id.or(Some("safari")));
         let driver = safari::SafariWebDriver::connect(
