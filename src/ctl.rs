@@ -49,6 +49,7 @@ pub enum CtlCommand {
     InitScript { source: String },
     ClearCookies,
     ClearOrigin { origin: Option<String> },
+    Gc,
     Scroll {
         direction: String,
         amount: f64,
@@ -220,6 +221,7 @@ pub fn parse_ctl_command(line: &str) -> Result<CtlCommand> {
             };
             Ok(CtlCommand::ClearOrigin { origin })
         }
+        "gc" | "purge-memory" => Ok(CtlCommand::Gc),
         "scroll" => parse_scroll_cmd(rest),
         "wait" => {
             let (sub, val) = split_first_token(rest);
@@ -786,5 +788,6 @@ mod tests {
                 fast: true,
             }
         );
+        assert_eq!(parse_ctl_command("gc").unwrap(), CtlCommand::Gc);
     }
 }

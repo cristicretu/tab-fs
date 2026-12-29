@@ -533,12 +533,13 @@ impl CdpDriver {
         );
         self.send_fire_and_forget(Some(&sid), "Runtime.enable", json!({}));
         self.send_fire_and_forget(Some(&sid), "Log.enable", json!({}));
-        let net_params = if self.no_network {
-            json!({ "maxTotalBufferSize": 0, "maxResourceBufferSize": 0 })
-        } else {
-            json!({ "maxTotalBufferSize": 16_777_216, "maxResourceBufferSize": 4_194_304 })
-        };
-        self.send_fire_and_forget(Some(&sid), "Network.enable", net_params);
+        if !self.no_network {
+            self.send_fire_and_forget(
+                Some(&sid),
+                "Network.enable",
+                json!({ "maxTotalBufferSize": 16_777_216, "maxResourceBufferSize": 4_194_304 }),
+            );
+        }
         self.send_fire_and_forget(
             Some(&sid),
             "Target.setAutoAttach",
@@ -1948,6 +1949,22 @@ impl BrowserDriver for CdpDriver {
                         "windowsVirtualKeyCode": vk,
                         "nativeVirtualKeyCode": vk
                     });
+                    // macOS chrome-headless-shell lacks an AppKit Edit menu, so raw Meta+A/C/V/X/Z
+                    // does not trigger Blink editing commands unless `commands` is set on keyDown.
+                    // Restrict strictly to Meta/Cmd (4) and Meta+Shift (12) so Ctrl+A/C/V/Z bindings
+                    // (Emacs/terminal shortcuts on macOS) are preserved untouched.
+                    let edit_cmd = match (modifiers, k.to_ascii_lowercase().as_str()) {
+                        (4, "a") => Some("selectAll"),
+                        (4, "c") => Some("copy"),
+                        (4, "x") => Some("cut"),
+                        (4, "v") => Some("paste"),
+                        (4, "z") => Some("undo"),
+                        (12, "z") => Some("redo"),
+                        _ => None,
+                    };
+                    if let Some(cmd_name) = edit_cmd {
+                        down["commands"] = json!([cmd_name]);
+                    }
                     if modifiers == 0 && !text.is_empty() {
                         down["text"] = Value::String(text.clone());
                         down["unmodifiedText"] = Value::String(text);
@@ -2127,6 +2144,13 @@ impl BrowserDriver for CdpDriver {
                 Ok(Some("viewport reset to native window size".to_string()))
             }
             CtlCommand::Headers { headers } => {
+                if self.no_network {
+                    self.send_fire_and_forget(
+                        Some(&sid),
+                        "Network.enable",
+                        json!({ "maxTotalBufferSize": 0, "maxResourceBufferSize": 0 }),
+                    );
+                }
                 self.send_cmd(
                     Some(&sid),
                     "Network.setExtraHTTPHeaders",
@@ -2220,6 +2244,13 @@ impl BrowserDriver for CdpDriver {
                 )
                 .await?;
                 Ok(Some(format!("cleared origin storage for {origin_str}")))
+            }
+            CtlCommand::Gc => {
+                // Safe non-destructive V8 major GC (never call Memory.forciblyPurgeJavaScriptMemory,
+                // which invalidates live execution contexts in the renderer).
+                self.send_cmd(Some(&sid), "HeapProfiler.collectGarbage", json!({}))
+                    .await?;
+                Ok(Some("collected V8 garbage".to_string()))
             }
             CtlCommand::Close
             | CtlCommand::WaitMs { .. }

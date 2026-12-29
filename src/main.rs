@@ -3,7 +3,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use nfsserve::tcp::{NFSTcp, NFSTcpListener};
 use std::path::PathBuf;
 use std::time::Duration;
-use tab_fs::browser::{BrowserManager, ScreencastMode, launch_browser_with_options};
+use tab_fs::browser::{BrowserManager, ScreencastMode, launch_browser_with_full_options};
 use tab_fs::mount::{expand_tilde, mount_nfs_macos, unmount_macos};
 use tab_fs::plugin::{
     PluginLang, discover_plugins, init_plugin, link_plugin, plugin_spec_json, remove_plugin,
@@ -81,7 +81,7 @@ enum PluginCommands {
 enum Commands {
     /// Launch a browser with remote debugging enabled for tab-fs.
     Launch {
-        /// Browser name: chrome, helium, firefox, safari, brave, edge, chromium.
+        /// Browser name: chrome, helium, firefox, safari, brave, edge, chromium, headless-shell.
         browser: String,
 
         /// Remote debugging port (defaults: chrome=9222, helium=9223, firefox=9224).
@@ -92,9 +92,13 @@ enum Commands {
         #[arg(long)]
         headless: bool,
 
-        /// Optimize headless launch for fast parallel E2E runs (1x DPR, 1024x768).
+        /// Optimize headless launch for fast, low-memory parallel E2E runs.
         #[arg(long)]
         fast: bool,
+
+        /// Optional Chromium --renderer-process-limit=N cap to pack multiple tabs into fewer renderer processes.
+        #[arg(long)]
+        renderer_limit: Option<u32>,
 
         /// Initial URL to open.
         #[arg(long)]
@@ -214,15 +218,23 @@ async fn main() -> Result<()> {
                 port,
                 headless,
                 fast,
+                renderer_limit,
                 url,
             } => {
                 let Some(kind) = BrowserKind::parse_name(&browser) else {
                     bail!(
-                        "unknown browser '{browser}' (expected: chrome, helium, firefox, safari, brave, edge, chromium)"
+                        "unknown browser '{browser}' (expected: chrome, helium, firefox, safari, brave, edge, chromium, headless-shell)"
                     );
                 };
-                let (debug_port, pid) =
-                    launch_browser_with_options(kind, port, headless, fast, url.as_deref()).await?;
+                let (debug_port, pid) = launch_browser_with_full_options(
+                    kind,
+                    port,
+                    headless,
+                    fast,
+                    renderer_limit,
+                    url.as_deref(),
+                )
+                .await?;
                 println!(
                     "launched {} (pid={}, debug_port={})",
                     kind.display_name(),

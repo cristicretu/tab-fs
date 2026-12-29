@@ -14,9 +14,9 @@ Install once via `npm install -g @cristicretu/tab-fs` (or use `npx @cristicretu/
 ```bash
 # Check if already mounted
 ls ~/tabs/ 2>/dev/null || {
-  # Launch headless (2x Retina backing store) or headed Chrome/Helium/Firefox
+  # Launch headless (2x Retina backing store), --fast (low-memory E2E), or headed Chrome/Helium/Firefox
   tab-fs launch chrome --headless --url https://example.com
-  # Mount in background (unmounts cleanly on SIGINT/SIGTERM)
+  # Mount in background (pass --no-network for high-throughput E2E runs; unmounts cleanly on SIGINT/SIGTERM)
   tab-fs ~/tabs &
 }
 ```
@@ -60,6 +60,7 @@ echo "scroll instant down 600" > ~/tabs/active/ctl  # single-frame jump when spe
 echo "wait text Dashboard" > ~/tabs/active/ctl
 echo "viewport 1440 900 2" > ~/tabs/active/ctl      # persistent viewport (also: viewport 390x844@3x mobile)
 echo "viewport reset" > ~/tabs/active/ctl
+echo "gc" > ~/tabs/active/ctl                       # safe V8 major GC between long test batches
 ```
 
 Run JS or open/close tabs:

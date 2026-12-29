@@ -40,6 +40,7 @@ Launch any debug-enabled browser (or connect to one already running with a debug
 tab-fs launch chrome   # port 9222
 tab-fs launch helium   # port 9223
 tab-fs launch firefox  # port 9224 (native WebDriver BiDi)
+tab-fs launch headless-shell --headless --fast --port 9227   # low-memory headless E2E
 ```
 
 Mount `~/tabs`:
@@ -123,7 +124,7 @@ rmdir ~/tabs/chrome/2-example-com   # or: echo "close" > .../ctl
         ├── video-timeline.json      # Video-synced event log (clicks, keys, shortcuts, cues) for post-processing plugins
         ├── video.vtt                # Optional WebVTT captions emitted by a recording plugin
         ├── video-<N>s[-<fps>fps][-WxH[@Sx]].mp4           # Dynamic on-demand MP4 clip (not listed in ls)
-        ├── ctl                      # click, dblclick, hover, fill, type, select, upload, viewport, record, shortcut, key, goto, scroll, wait, back, forward, reload, focus, close
+        ├── ctl                      # click, dblclick, hover, fill, type, select, upload, viewport, record, shortcut, key, goto, goto-now, clear-origin, gc, scroll, wait, back, forward, reload, focus, close
         ├── last_result.json         # ok/error, duration_ms, url/title/a11y diff
         └── eval                     # write JS expression, read result
 ```
@@ -159,7 +160,7 @@ Every connected browser exposes exact capability flags in `<browser>/capabilitie
 
 macOS NFS clients cache file attributes and data aggressively by default. `tab-fs` avoids stale reads in three layers:
 
-1. Mounts with `-o noac,vers=3,tcp,rsize=131072,wsize=131072`.
+1. Mounts with `-o noac,dumbtimer,timeo=300,vers=3,tcp,rsize=131072,wsize=131072` (`dumbtimer` prevents macOS's adaptive NFS RTT estimator from collapsing timeouts on sub-millisecond localhost metadata replies).
 2. Assigns every mutation, console/network event, and materialized snapshot a strictly monotonic nanosecond `mtime` so the kernel UBC invalidates cached pages even when byte length is unchanged.
 3. Materializes dynamic files on `GETATTR` into a short coherent per-file snapshot (80–100 ms) so paired `stat()` + multi-chunk `read()` calls agree byte-for-byte without double-capturing, while any `ctl`, `eval`, navigation, or compositor frame invalidates immediately. For CDP screencast frames, `metadata.timestamp` is verified strictly after the last mutation timestamp so pre-click in-flight frames are never returned after a click.
 
@@ -240,7 +241,7 @@ To build a custom Node/TS wrapper package around `tab-fs` with your own pre-regi
 
 ```text
 tab-fs [OPTIONS] [MOUNTPOINT]
-tab-fs launch <chrome|helium|firefox|safari> [--port PORT] [--headless] [--url URL]
+tab-fs launch <chrome|helium|firefox|safari|headless-shell> [--port PORT] [--headless] [--fast] [--renderer-limit N] [--url URL]
 tab-fs probe [--cdp-port PORT]... [--bidi-port PORT]...
 tab-fs plugin list [--json]
 tab-fs plugin init <NAME> [--lang node|sh|python|rust] [--dir DIR] [--link]
@@ -253,6 +254,7 @@ Options:
       --bidi-port <PORT>              Extra Firefox WebDriver BiDi ports (default checks 9224)
       --safari-webdriver-port <PORT>  Connect to a running safaridriver port
       --no-safari                     Disable automatic Safari AppleScript detection
+      --no-network                    Skip CDP Network.enable & response buffering for high-throughput E2E
       --screencast <off|jpeg|png>     CDP compositor frame buffer mode [default: off]
       --port <PORT>                   Localhost NFSv3 TCP port (0 = ephemeral) [default: 0]
       --no-mount                      Run NFSv3 server without calling /sbin/mount_nfs

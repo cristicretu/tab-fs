@@ -1231,6 +1231,17 @@ pub async fn launch_browser_with_options(
     fast: bool,
     initial_url: Option<&str>,
 ) -> Result<(u16, u32)> {
+    launch_browser_with_full_options(kind, port, headless, fast, None, initial_url).await
+}
+
+pub async fn launch_browser_with_full_options(
+    kind: BrowserKind,
+    port: Option<u16>,
+    headless: bool,
+    fast: bool,
+    renderer_limit: Option<u32>,
+    initial_url: Option<&str>,
+) -> Result<(u16, u32)> {
     let url = initial_url.unwrap_or("about:blank");
     match kind {
         BrowserKind::Chrome | BrowserKind::Helium | BrowserKind::Brave | BrowserKind::Edge | BrowserKind::Chromium => {
@@ -1273,11 +1284,24 @@ pub async fn launch_browser_with_options(
                 }
                 if fast {
                     cmd.arg("--window-size=1024,768")
-                        .arg("--force-device-scale-factor=1");
+                        .arg("--force-device-scale-factor=1")
+                        .arg("--num-raster-threads=1")
+                        .arg("--enable-low-end-device-mode")
+                        .arg("--disk-cache-size=1")
+                        .arg("--media-cache-size=1")
+                        .arg("--js-flags=--optimize-for-size,--memory-reducer");
+                    if is_headless_shell {
+                        cmd.arg("--in-process-gpu");
+                    }
                 } else {
                     cmd.arg("--window-size=1440,900")
                         .arg("--force-device-scale-factor=2");
                 }
+            }
+            if let Some(limit) = renderer_limit
+                && limit > 0
+            {
+                cmd.arg(format!("--renderer-process-limit={limit}"));
             }
             cmd.arg(format!("--remote-debugging-port={debug_port}"))
                 .arg(format!("--user-data-dir={}", profile_dir.display()))

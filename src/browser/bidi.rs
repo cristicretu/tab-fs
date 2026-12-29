@@ -834,7 +834,8 @@ impl BrowserDriver for BidiDriver {
             CtlCommand::Headers { .. }
             | CtlCommand::InitScript { .. }
             | CtlCommand::ClearCookies
-            | CtlCommand::ClearOrigin { .. } => {
+            | CtlCommand::ClearOrigin { .. }
+            | CtlCommand::Gc => {
                 bail!("command not supported by WebDriver BiDi driver")
             }
             CtlCommand::Close
