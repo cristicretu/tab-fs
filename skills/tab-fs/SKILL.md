@@ -9,7 +9,7 @@ description: Drive, inspect, screenshot, and record live Chrome, Helium, Firefox
 
 ## 1. Ensure a browser & mount are running
 
-Install once via `npm install -g tab-fs` (or use `npx tab-fs` / `scripts/install.sh`).
+Install once via `npm install -g @cristicretu/tab-fs` (or use `npx @cristicretu/tab-fs` / `scripts/install.sh`).
 
 ```bash
 # Check if already mounted

@@ -90,12 +90,12 @@ Every timestamp (`t_ms`) is already synced to the output video clock (`frames_wr
 
 ## 4. Authoring a plugin in Node / TypeScript
 
-Install `tab-fs` as a dependency and import `tab-fs/plugin`:
+Install `@cristicretu/tab-fs` as a dependency and import `@cristicretu/tab-fs/plugin`:
 
 ```js
 #!/usr/bin/env node
 import fs from "node:fs";
-import { buildWebVtt, runRecordingPlugin } from "tab-fs/plugin";
+import { buildWebVtt, runRecordingPlugin } from "@cristicretu/tab-fs/plugin";
 
 await runRecordingPlugin(async ({ input, output, timeline, opts }) => {
   // Run ffmpeg, Canvas/Skia compositing, TTS narration, branding, etc.
@@ -123,7 +123,7 @@ To keep proprietary post-processing, presets, or branding in a separate private 
   "name": "@acme/my-recorder",
   "type": "module",
   "dependencies": {
-    "tab-fs": "^0.1.0"
+    "@cristicretu/tab-fs": "^0.1.1"
   },
   "bin": {
     "my-recorder": "bin/cli.mjs"
@@ -135,7 +135,7 @@ To keep proprietary post-processing, presets, or branding in a separate private 
 #!/usr/bin/env node
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { mount, ctl, spawn } from "tab-fs";
+import { mount, ctl, spawn } from "@cristicretu/tab-fs";
 
 const pluginsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../plugins");
 

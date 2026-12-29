@@ -2,17 +2,17 @@
 
 `tab-fs` ships as a single native macOS binary (`aarch64-apple-darwin` and `x86_64-apple-darwin`) distributed via:
 
-1. **npm** (`npx tab-fs` / `npm install -g tab-fs`) with prebuilt platform packages (`tab-fs-darwin-arm64`, `tab-fs-darwin-x64`).
+1. **npm** (`npx @cristicretu/tab-fs` / `npm install -g @cristicretu/tab-fs`) with prebuilt platform packages (`tab-fs-darwin-arm64`, `tab-fs-darwin-x64`).
 2. **GitHub Releases + `scripts/install.sh`** — direct tarball downloads with SHA-256 verification.
 
 ## One-Time Setup Before First Release
 
-1. Add `NPM_TOKEN` (an npm granular access token with publish permission for `tab-fs` and `tab-fs-darwin-*`) to `cristicretu/tab-fs` GitHub Actions secrets:
+1. Add `NPM_TOKEN` (an npm granular access token with publish permission for `@cristicretu/tab-fs` and `tab-fs-darwin-*`) to `cristicretu/tab-fs` GitHub Actions secrets:
    ```bash
    gh secret set NPM_TOKEN --repo cristicretu/tab-fs
    ```
-2. All three packages (`tab-fs`, `tab-fs-darwin-arm64`, `tab-fs-darwin-x64`) are unscoped.
-3. Once `v0.1.0` exists on npm, you can configure npm Trusted Publishing (OIDC) on each package (`release.yml` already sets `permissions: id-token: write`).
+2. Root package is `@cristicretu/tab-fs` (unscoped `tab-fs` is rejected by npm as too close to `tar-fs`), with unscoped platform packages `tab-fs-darwin-arm64` and `tab-fs-darwin-x64`.
+3. Once the first release exists on npm, you can configure npm Trusted Publishing (OIDC) on each package (`release.yml` already sets `permissions: id-token: write`).
 
 ## Publishing a New Version
 

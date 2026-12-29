@@ -9,9 +9,9 @@ Mount your running Chrome, Helium, Firefox, and Safari tabs at `~/tabs` and insp
 **npm (prebuilt macOS arm64 / x64 binary):**
 
 ```bash
-npm install -g tab-fs
+npm install -g @cristicretu/tab-fs
 # or run without installing
-npx tab-fs --version
+npx @cristicretu/tab-fs --version
 ```
 
 **Shell installer (GitHub Releases with SHA-256 check):**
@@ -234,7 +234,7 @@ cp ~/tabs/active/video.mp4 /tmp/out.mp4
 cat ~/tabs/active/video.vtt
 ```
 
-To build a custom Node/TS wrapper package around `tab-fs` with your own pre-registered plugins (`TAB_FS_PLUGINS_DIR`) or author a plugin using `tab-fs/plugin`, see [PLUGINS.md](PLUGINS.md).
+To build a custom Node/TS wrapper package around `tab-fs` with your own pre-registered plugins (`TAB_FS_PLUGINS_DIR`) or author a plugin using `@cristicretu/tab-fs/plugin`, see [PLUGINS.md](PLUGINS.md).
 
 ## CLI options
 
