@@ -1,3 +1,5 @@
+<img src=".github/header.webp" alt="tab-fs. Click, type and screenshot from the shell." width="100%">
+
 # tab-fs
 
 Plan 9 `/proc` for live browsers on macOS over pure-Rust localhost NFSv3. No kernel extensions, no macFUSE, no browser extension, and no root privileges.
@@ -273,6 +275,15 @@ cargo test --release -- --nocapture
 ```
 
 Runs unit tests, live Chrome (NFSv3 + macOS `mount_nfs` + zero-stale-cache screenshot pixel-diff + 8-client concurrency), live Helium (process-detected `helium/`), live Firefox WebDriver BiDi, mock BiDi protocol lifecycle, Safari capability checks, and the benchmark suite.
+
+## Curly Stack
+
+tab-fs is one of five small dev tools that all live on localhost. These are the others:
+
+<a href="https://github.com/cristicretu/wt-host"><img src="https://raw.githubusercontent.com/cristicretu/wt-host/main/.github/figure.webp" alt="wt-host" width="150"></a>
+<a href="https://github.com/cristicretu/gh-mount"><img src="https://raw.githubusercontent.com/cristicretu/gh-mount/main/.github/figure.webp" alt="gh-mount" width="150"></a>
+<a href="https://github.com/cristicretu/npm-mount"><img src="https://raw.githubusercontent.com/cristicretu/npm-mount/main/.github/figure.webp" alt="npm-mount" width="150"></a>
+<a href="https://github.com/cristicretu/p2p-localhost"><img src="https://raw.githubusercontent.com/cristicretu/p2p-localhost/main/.github/figure.webp" alt="p2p-localhost" width="150"></a>
 
 ## License
 
