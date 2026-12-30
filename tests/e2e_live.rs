@@ -512,6 +512,29 @@ async fn e2e_chrome_live_nfs_v3_and_macos_mount() {
     .await
     .unwrap();
 
+    // Many agents that write to the same file of the mount at the same moment: every command counts
+    let ctl_mount = mount_path.clone();
+    tokio::task::spawn_blocking(move || {
+        let eval = ctl_mount.join("active/eval");
+        std::fs::write(&eval, "window.presses = 0; addEventListener('keydown', () => presses++); 'ready'").unwrap();
+        for round in 1..=4 {
+            let start = std::sync::Barrier::new(50);
+            std::thread::scope(|s| {
+                for _ in 0..50 {
+                    s.spawn(|| {
+                        start.wait();
+                        std::fs::write(ctl_mount.join("active/ctl"), "key a\n").unwrap();
+                    });
+                }
+            });
+            std::fs::write(&eval, "presses").unwrap();
+            let presses = std::fs::read_to_string(&eval).unwrap();
+            assert_eq!(presses.trim(), (round * 50).to_string());
+        }
+    })
+    .await
+    .unwrap();
+
     // 9. Multi-agent concurrency stress test: 8 parallel NFSv3 TCP clients hitting live Chrome!
     let mut handles = Vec::new();
     for i in 0..8 {
