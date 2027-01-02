@@ -1,3 +1,4 @@
+use super::keyboard::{ALT, CTRL, Key, META, SHIFT, shortcut};
 use crate::browser::{
     BrowserDriver, default_a11y_snapshot, default_dom_markdown, default_html_content,
     default_storage_json, default_text_content,
@@ -167,6 +168,18 @@ impl BidiDriver {
                 bail!("BiDi timeout waiting for {method}")
             }
         }
+    }
+
+    async fn send_keys(&self, tab: &TabEntry, actions: Vec<Value>) -> Result<()> {
+        self.send_cmd(
+            "input.performActions",
+            json!({
+                "context": tab.target_id,
+                "actions": [{ "type": "key", "id": "kbd", "actions": actions }]
+            }),
+        )
+        .await?;
+        Ok(())
     }
 
     fn handle_incoming(&self, val: Value) {
@@ -651,25 +664,26 @@ impl BrowserDriver for BidiDriver {
                 Ok(Some(format!("filled {target}")))
             }
             CtlCommand::Type { text } => {
-                let mut key_actions = Vec::with_capacity(text.len() * 2);
+                let mut actions = Vec::new();
                 for ch in text.chars() {
-                    let s = ch.to_string();
-                    key_actions.push(json!({ "type": "keyDown", "value": s }));
-                    key_actions.push(json!({ "type": "keyUp", "value": s }));
+                    push_key(&mut actions, &ch.to_string());
                 }
-                self.send_cmd(
-                    "input.performActions",
-                    json!({
-                        "context": tab.target_id,
-                        "actions": [{
-                            "type": "key",
-                            "id": "kbd",
-                            "actions": key_actions
-                        }]
-                    }),
-                )
-                .await?;
-                Ok(Some(format!("typed {} chars", text.len())))
+                self.send_keys(tab, actions).await?;
+                Ok(Some(format!("typed {} chars", text.chars().count())))
+            }
+            CtlCommand::Key { key } => {
+                tab.record_timeline_key(key);
+                let mut actions = Vec::new();
+                push_key(&mut actions, key);
+                self.send_keys(tab, actions).await?;
+                Ok(Some(format!("pressed {key}")))
+            }
+            CtlCommand::Shortcut { keys } => {
+                tab.record_timeline_shortcut(keys.clone());
+                let mut actions = Vec::new();
+                push_actions(&mut actions, shortcut(keys)?);
+                self.send_keys(tab, actions).await?;
+                Ok(Some(format!("shortcut {}", keys.join("+"))))
             }
             CtlCommand::Select { target, value } => {
                 let raw = self
@@ -685,26 +699,6 @@ impl BrowserDriver for BidiDriver {
                     );
                 }
                 Ok(Some(format!("selected '{value}' on {target}")))
-            }
-            CtlCommand::Key { key } => {
-                tab.record_timeline_key(key);
-                let val = map_webdriver_key(key);
-                self.send_cmd(
-                    "input.performActions",
-                    json!({
-                        "context": tab.target_id,
-                        "actions": [{
-                            "type": "key",
-                            "id": "kbd",
-                            "actions": [
-                                { "type": "keyDown", "value": val },
-                                { "type": "keyUp", "value": val }
-                            ]
-                        }]
-                    }),
-                )
-                .await?;
-                Ok(Some(format!("pressed {key}")))
             }
             CtlCommand::Goto { url, .. } => {
                 self.send_cmd(
@@ -827,10 +821,6 @@ impl BrowserDriver for BidiDriver {
                 self.set_viewport(tab, None).await?;
                 Ok(Some("viewport reset".to_string()))
             }
-            CtlCommand::Shortcut { keys } => {
-                tab.record_timeline_shortcut(keys.clone());
-                Ok(Some(format!("shortcut {}", keys.join("+"))))
-            }
             CtlCommand::Headers { .. }
             | CtlCommand::InitScript { .. }
             | CtlCommand::ClearCookies
@@ -930,22 +920,30 @@ fn extract_bidi_headers(val: Option<&Value>) -> BTreeMap<String, String> {
     map
 }
 
-fn map_webdriver_key(key: &str) -> String {
-    match key {
-        "Enter" | "Return" => "\u{E007}".to_string(),
-        "Tab" => "\u{E004}".to_string(),
-        "Escape" | "Esc" => "\u{E00C}".to_string(),
-        "Backspace" => "\u{E003}".to_string(),
-        "Delete" => "\u{E017}".to_string(),
-        "ArrowLeft" => "\u{E012}".to_string(),
-        "ArrowUp" => "\u{E013}".to_string(),
-        "ArrowRight" => "\u{E014}".to_string(),
-        "ArrowDown" => "\u{E015}".to_string(),
-        "Home" => "\u{E011}".to_string(),
-        "End" => "\u{E010}".to_string(),
-        "PageUp" => "\u{E00E}".to_string(),
-        "PageDown" => "\u{E00F}".to_string(),
-        "Space" => " ".to_string(),
-        other => other.to_string(),
+fn push_key(actions: &mut Vec<Value>, name: &str) {
+    if let Some(key) = Key::resolve(name, 0) {
+        push_actions(actions, key);
+    } else {
+        // BiDi takes Unicode values directly and has no CDP Input.insertText.
+        actions.push(json!({ "type": "keyDown", "value": name }));
+        actions.push(json!({ "type": "keyUp", "value": name }));
+    }
+}
+
+fn push_actions(actions: &mut Vec<Value>, key: Key) {
+    let modifiers = [
+        (ALT, '\u{E00A}'),
+        (CTRL, '\u{E009}'),
+        (META, '\u{E03D}'),
+        (SHIFT, '\u{E008}'),
+    ];
+    let held = modifiers.iter().filter(|(bit, _)| key.modifiers & bit != 0);
+    for (_, value) in held.clone() {
+        actions.push(json!({ "type": "keyDown", "value": value }));
+    }
+    actions.push(json!({ "type": "keyDown", "value": key.webdriver }));
+    actions.push(json!({ "type": "keyUp", "value": key.webdriver }));
+    for (_, value) in held.rev() {
+        actions.push(json!({ "type": "keyUp", "value": value }));
     }
 }

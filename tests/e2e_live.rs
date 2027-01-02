@@ -684,6 +684,25 @@ async fn e2e_firefox_live_bidi() {
     let (w, h) = decode_png_dimensions(&png).expect("valid Firefox BiDi PNG");
     assert!(w > 100 && h > 100);
 
+    driver.eval_js(&tab, KEYBOARD_FIXTURE).await.unwrap();
+    let result = manager
+        .execute_ctl(&tab, "type a.#A\nshortcut Cmd+F\nshortcut Cmd+Shift+O")
+        .await;
+    assert!(result.ok, "{result:?}");
+    assert_eq!(driver.eval_js(&tab, "pad.value").await.unwrap(), "a.#A");
+    let recorded = driver.eval_js(&tab, "JSON.stringify(events)").await.unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&recorded).unwrap(),
+        json!([
+            ["a", "KeyA", 65, false, false],
+            [".", "Period", 190, false, false],
+            ["#", "Digit3", 51, true, false],
+            ["A", "KeyA", 65, true, false],
+            ["f", "KeyF", 70, false, true],
+            ["O", "KeyO", 79, true, true]
+        ])
+    );
+
     server_handle.abort();
 }
 
@@ -1207,4 +1226,83 @@ printf "WEBVTT\n\n00:00.000 --> 00:01.000\nPlugin ok:%s\n" "$OPTS" > "$VTT"
 
     nfs_task.abort();
     app_task.abort();
+}
+
+const KEYBOARD_FIXTURE: &str = r#"
+    window.pad = document.body.appendChild(document.createElement('textarea'));
+    pad.focus();
+    window.events = [];
+    pad.onkeydown = e => {
+        // WebDriver also emits separate keydowns for the modifiers.
+        if (e.key === 'Shift' || e.key === 'Meta') return;
+        events.push([e.key, e.code, e.keyCode, e.shiftKey, e.metaKey]);
+        if (e.metaKey) e.preventDefault();
+    };
+    true
+"#;
+
+#[tokio::test]
+async fn e2e_chrome_keyboard_events() {
+    let port = free_tcp_port();
+    let _chrome = spawn_chromium(BrowserKind::Chrome, port, "about:blank");
+    assert!(wait_for_tcp(port, 10_000).await);
+    let registry = TabRegistry::new();
+    let manager = BrowserManager::new(registry.clone(), ScreencastMode::Off);
+    manager
+        .connect_cdp(port, Some(BrowserKind::Chrome), Some("chrome"))
+        .await
+        .unwrap();
+    let tab = registry.active_tab().unwrap();
+    let driver = manager.driver_for_tab(&tab).unwrap();
+    driver.eval_js(&tab, KEYBOARD_FIXTURE).await.unwrap();
+
+    let sample = "a.b'c#d$e(f%g&h-i";
+    let result = manager.execute_ctl(&tab, &format!("type {sample}")).await;
+    assert!(result.ok, "{result:?}");
+    assert_eq!(driver.eval_js(&tab, "pad.value").await.unwrap(), sample);
+    let read = "JSON.stringify(events.splice(0))";
+    let actual: Value = serde_json::from_str(&driver.eval_js(&tab, read).await.unwrap()).unwrap();
+    assert_eq!(
+        actual,
+        json!([
+            ["a", "KeyA", 65, false, false],
+            [".", "Period", 190, false, false],
+            ["b", "KeyB", 66, false, false],
+            ["'", "Quote", 222, false, false],
+            ["c", "KeyC", 67, false, false],
+            ["#", "Digit3", 51, true, false],
+            ["d", "KeyD", 68, false, false],
+            ["$", "Digit4", 52, true, false],
+            ["e", "KeyE", 69, false, false],
+            ["(", "Digit9", 57, true, false],
+            ["f", "KeyF", 70, false, false],
+            ["%", "Digit5", 53, true, false],
+            ["g", "KeyG", 71, false, false],
+            ["&", "Digit7", 55, true, false],
+            ["h", "KeyH", 72, false, false],
+            ["-", "Minus", 189, false, false],
+            ["i", "KeyI", 73, false, false]
+        ])
+    );
+
+    let result = manager.execute_ctl(&tab,
+        "key .\nkey é\ntype 🙂中文\nshortcut Cmd+F\nshortcut Cmd+f\nshortcut Cmd+Shift+O\nkey Enter\nkey Tab"
+    ).await;
+    assert!(result.ok, "{result:?}");
+    assert_eq!(
+        driver.eval_js(&tab, "pad.value").await.unwrap(),
+        format!("{sample}.é🙂中文\n")
+    );
+    let actual: Value = serde_json::from_str(&driver.eval_js(&tab, read).await.unwrap()).unwrap();
+    assert_eq!(
+        actual,
+        json!([
+            [".", "Period", 190, false, false],
+            ["f", "KeyF", 70, false, true],
+            ["f", "KeyF", 70, false, true],
+            ["O", "KeyO", 79, true, true],
+            ["Enter", "Enter", 13, false, false],
+            ["Tab", "Tab", 9, false, false]
+        ])
+    );
 }
