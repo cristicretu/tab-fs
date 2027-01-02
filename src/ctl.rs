@@ -166,7 +166,7 @@ pub fn parse_ctl_command(line: &str) -> Result<CtlCommand> {
             if rest.is_empty() {
                 bail!("usage: shortcut <Cmd+K | Ctrl+Shift+P | ⌘ K>");
             }
-            let keys: Vec<String> = if rest.contains('+') {
+            let mut keys: Vec<String> = if rest.contains('+') {
                 rest.split('+')
                     .map(|s| strip_quotes(s).trim().to_string())
                     .filter(|s| !s.is_empty())
@@ -177,6 +177,10 @@ pub fn parse_ctl_command(line: &str) -> Result<CtlCommand> {
                     .filter(|s| !s.is_empty())
                     .collect()
             };
+            // The final plus in Cmd++ is the primary key.
+            if rest == "+" || rest.ends_with("++") {
+                keys.push("+".into());
+            }
             if keys.is_empty() {
                 bail!("usage: shortcut <Cmd+K | Ctrl+Shift+P>");
             }

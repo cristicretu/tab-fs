@@ -85,6 +85,8 @@ echo "https://example.com" > ~/tabs/chrome/new
 rmdir ~/tabs/chrome/2-example-com   # or: echo "close" > .../ctl
 ```
 
+Use `type Hello!` for keystrokes in the focused editor and `key Enter` or `key Tab` for line breaks or focus changes. On Chromium, `type` and `key` use a US keyboard layout and insert other characters (such as `é` or `🙂`) directly. In shortcuts, spell out Shift for uppercase letters. Both `shortcut Cmd+F` and `shortcut Cmd+f` send Command with lowercase `f`. Use `shortcut Cmd+Shift+F` for uppercase `F`.
+
 ## Filesystem layout
 
 ```text

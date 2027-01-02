@@ -1,6 +1,6 @@
 [package]
 name = "tab-fs"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 description = "Plan 9 /proc for live browsers on macOS via zero-kext localhost NFSv3"
 license = "MIT"

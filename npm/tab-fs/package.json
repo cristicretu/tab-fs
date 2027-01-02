@@ -1,6 +1,6 @@
 {
   "name": "@cristicretu/tab-fs",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Plan 9 /proc for live browsers on macOS via zero-kext localhost NFSv3",
   "license": "MIT",
   "type": "module",
@@ -52,8 +52,8 @@
     "x64"
   ],
   "optionalDependencies": {
-    "tab-fs-darwin-arm64": "0.1.4",
-    "tab-fs-darwin-x64": "0.1.4"
+    "tab-fs-darwin-arm64": "0.1.5",
+    "tab-fs-darwin-x64": "0.1.5"
   },
   "keywords": [
     "browser",

@@ -1,5 +1,6 @@
 pub mod bidi;
 pub mod cdp;
+mod keyboard;
 pub mod safari;
 
 use crate::annotate::{annotate_screenshot_png, transcode_to_fast_png, transcode_to_jpeg};

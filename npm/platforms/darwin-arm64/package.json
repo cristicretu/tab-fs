@@ -1,6 +1,6 @@
 {
   "name": "tab-fs-darwin-arm64",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Prebuilt macOS arm64 binary for tab-fs",
   "license": "MIT",
   "repository": {

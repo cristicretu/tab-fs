@@ -1,3 +1,4 @@
+use super::keyboard::{Key, META, SHIFT, shortcut};
 use crate::browser::{
     BrowserDriver, ScreencastMode, default_dom_markdown, default_html_content, default_storage_json,
     default_text_content, parse_a11y_json,
@@ -1463,32 +1464,51 @@ impl CdpDriver {
         Ok(())
     }
 
-    async fn dispatch_key(&self, sid: &str, key: &str) -> Result<()> {
-        let (k, code, vk, text) = map_key_spec(key);
-        let mut down = json!({
-            "type": "keyDown",
-            "key": k,
-            "code": code,
-            "windowsVirtualKeyCode": vk,
-            "nativeVirtualKeyCode": vk
-        });
-        if !text.is_empty() {
-            down["text"] = Value::String(text.clone());
-            down["unmodifiedText"] = Value::String(text);
+    async fn press_key(&self, sid: &str, name: &str) -> Result<()> {
+        if let Some(key) = Key::resolve(name, 0) {
+            self.dispatch_key(sid, key).await
+        } else if name.chars().count() == 1 {
+            self.send_cmd(Some(sid), "Input.insertText", json!({ "text": name }))
+                .await?;
+            Ok(())
+        } else {
+            bail!("unsupported key: {name}")
         }
-        self.send_fire_and_forget(Some(sid), "Input.dispatchKeyEvent", down);
-        self.send_cmd(
-            Some(sid),
-            "Input.dispatchKeyEvent",
-            json!({
-                "type": "keyUp",
-                "key": k,
-                "code": code,
-                "windowsVirtualKeyCode": vk,
-                "nativeVirtualKeyCode": vk
-            }),
-        )
-        .await?;
+    }
+
+    async fn dispatch_key(&self, sid: &str, key: Key) -> Result<()> {
+        let up = json!({
+            "type": "keyUp",
+            "key": key.key,
+            "code": key.code,
+            "windowsVirtualKeyCode": key.vk,
+            "modifiers": key.modifiers,
+        });
+        let mut down = up.clone();
+        if let Some(text) = key.text() {
+            down["type"] = json!("keyDown");
+            down["text"] = json!(text);
+            down["unmodifiedText"] = json!(text);
+        } else {
+            down["type"] = json!("rawKeyDown");
+        }
+        // Headless macOS Chrome has no AppKit Edit menu. Request Blink editing
+        // commands for Cmd shortcuts only, leaving Ctrl bindings intact.
+        const META_SHIFT: u8 = META | SHIFT;
+        let command = match (key.modifiers, key.key.as_str()) {
+            (META, "a") => Some("selectAll"),
+            (META, "c") => Some("copy"),
+            (META, "x") => Some("cut"),
+            (META, "v") => Some("paste"),
+            (META, "z") => Some("undo"),
+            (META_SHIFT, "Z") => Some("redo"),
+            _ => None,
+        };
+        if let Some(command) = command {
+            down["commands"] = json!([command]);
+        }
+        self.send_cmd(Some(sid), "Input.dispatchKeyEvent", down).await?;
+        self.send_cmd(Some(sid), "Input.dispatchKeyEvent", up).await?;
         Ok(())
     }
 }
@@ -1871,12 +1891,16 @@ impl BrowserDriver for CdpDriver {
                 Ok(Some(format!("filled {target}")))
             }
             CtlCommand::Type { text } => {
-                for ch in text.chars().take(64) {
-                    tab.record_timeline_key(&ch.to_string());
+                let mut count = 0;
+                for ch in text.chars() {
+                    let name = ch.to_string();
+                    if count < 64 {
+                        tab.record_timeline_key(&name);
+                    }
+                    self.press_key(&sid, &name).await?;
+                    count += 1;
                 }
-                self.send_cmd(Some(&sid), "Input.insertText", json!({ "text": text }))
-                    .await?;
-                Ok(Some(format!("typed {} chars", text.len())))
+                Ok(Some(format!("typed {count} chars")))
             }
             CtlCommand::Select { target, value } => {
                 let raw = self
@@ -1923,67 +1947,12 @@ impl BrowserDriver for CdpDriver {
             }
             CtlCommand::Key { key } => {
                 tab.record_timeline_key(key);
-                self.dispatch_key(&sid, key).await?;
+                self.press_key(&sid, key).await?;
                 Ok(Some(format!("pressed {key}")))
             }
             CtlCommand::Shortcut { keys } => {
                 tab.record_timeline_shortcut(keys.clone());
-                let mut modifiers: u32 = 0;
-                let mut primary: Option<&str> = None;
-                for k in keys {
-                    match k.to_ascii_lowercase().as_str() {
-                        "alt" | "option" | "⌥" => modifiers |= 1,
-                        "ctrl" | "control" | "⌃" => modifiers |= 2,
-                        "cmd" | "meta" | "command" | "super" | "⌘" => modifiers |= 4,
-                        "shift" | "⇧" => modifiers |= 8,
-                        _ => primary = Some(k.as_str()),
-                    }
-                }
-                if let Some(p) = primary {
-                    let (k, code, vk, text) = map_key_spec(p);
-                    let mut down = json!({
-                        "type": "keyDown",
-                        "modifiers": modifiers,
-                        "key": k,
-                        "code": code,
-                        "windowsVirtualKeyCode": vk,
-                        "nativeVirtualKeyCode": vk
-                    });
-                    // macOS chrome-headless-shell lacks an AppKit Edit menu, so raw Meta+A/C/V/X/Z
-                    // does not trigger Blink editing commands unless `commands` is set on keyDown.
-                    // Restrict strictly to Meta/Cmd (4) and Meta+Shift (12) so Ctrl+A/C/V/Z bindings
-                    // (Emacs/terminal shortcuts on macOS) are preserved untouched.
-                    let edit_cmd = match (modifiers, k.to_ascii_lowercase().as_str()) {
-                        (4, "a") => Some("selectAll"),
-                        (4, "c") => Some("copy"),
-                        (4, "x") => Some("cut"),
-                        (4, "v") => Some("paste"),
-                        (4, "z") => Some("undo"),
-                        (12, "z") => Some("redo"),
-                        _ => None,
-                    };
-                    if let Some(cmd_name) = edit_cmd {
-                        down["commands"] = json!([cmd_name]);
-                    }
-                    if modifiers == 0 && !text.is_empty() {
-                        down["text"] = Value::String(text.clone());
-                        down["unmodifiedText"] = Value::String(text);
-                    }
-                    self.send_fire_and_forget(Some(&sid), "Input.dispatchKeyEvent", down);
-                    self.send_cmd(
-                        Some(&sid),
-                        "Input.dispatchKeyEvent",
-                        json!({
-                            "type": "keyUp",
-                            "modifiers": modifiers,
-                            "key": k,
-                            "code": code,
-                            "windowsVirtualKeyCode": vk,
-                            "nativeVirtualKeyCode": vk
-                        }),
-                    )
-                    .await?;
-                }
+                self.dispatch_key(&sid, shortcut(keys)?).await?;
                 Ok(Some(format!("shortcut {}", keys.join("+"))))
             }
             CtlCommand::Goto { url, fast } => {
@@ -2544,34 +2513,4 @@ fn extract_fast_f64_field(txt: &str, needle: &str) -> Option<f64> {
         return None;
     }
     rest[..end].parse::<f64>().ok()
-}
-
-fn map_key_spec(key: &str) -> (String, String, u32, String) {
-    match key {
-        "Enter" | "Return" => ("Enter".into(), "Enter".into(), 13, "\r".into()),
-        "Tab" => ("Tab".into(), "Tab".into(), 9, String::new()),
-        "Escape" | "Esc" => ("Escape".into(), "Escape".into(), 27, String::new()),
-        "Backspace" => ("Backspace".into(), "Backspace".into(), 8, String::new()),
-        "Delete" => ("Delete".into(), "Delete".into(), 46, String::new()),
-        "ArrowUp" => ("ArrowUp".into(), "ArrowUp".into(), 38, String::new()),
-        "ArrowDown" => ("ArrowDown".into(), "ArrowDown".into(), 40, String::new()),
-        "ArrowLeft" => ("ArrowLeft".into(), "ArrowLeft".into(), 37, String::new()),
-        "ArrowRight" => ("ArrowRight".into(), "ArrowRight".into(), 39, String::new()),
-        "Home" => ("Home".into(), "Home".into(), 36, String::new()),
-        "End" => ("End".into(), "End".into(), 35, String::new()),
-        "PageUp" => ("PageUp".into(), "PageUp".into(), 33, String::new()),
-        "PageDown" => ("PageDown".into(), "PageDown".into(), 34, String::new()),
-        "Space" | " " => (" ".into(), "Space".into(), 32, " ".into()),
-        single if single.chars().count() == 1 => {
-            let ch = single.chars().next().unwrap();
-            let vk = ch.to_ascii_uppercase() as u32;
-            (
-                single.to_string(),
-                format!("Key{}", ch.to_ascii_uppercase()),
-                vk,
-                single.to_string(),
-            )
-        }
-        other => (other.to_string(), other.to_string(), 0, String::new()),
-    }
 }
